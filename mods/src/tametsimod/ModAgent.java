@@ -53,6 +53,7 @@ public final class ModAgent {
         final int[] columnText = new int[1];
         final int[] colorText = new int[1];
         final int[] frames = new int[1];
+        final int[] numberOverlay = new int[1];
         reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
             @Override public MethodVisitor visitMethod(int access, String name, String descriptor,
                     String signature, String[] exceptions) {
@@ -100,6 +101,15 @@ public final class ModAgent {
                                 String desc, boolean isInterface) {
                             super.visitMethodInsn(opcode, owner, method, desc, isInterface);
                             if (opcode == Opcodes.INVOKESTATIC && "draw/Drawer".equals(owner)
+                                    && "drawHoverTile".equals(method)
+                                    && "(IILjava/awt/Graphics2D;Lgraph/Graph;)V".equals(desc)) {
+                                numberOverlay[0]++;
+                                super.visitVarInsn(Opcodes.ALOAD, 8); // Frame output, not the cached tiles.
+                                super.visitVarInsn(Opcodes.ALOAD, 3);
+                                super.visitMethodInsn(Opcodes.INVOKESTATIC, "tametsimod/NumberHighlights", "draw",
+                                        "(Ljava/awt/Graphics2D;Lpuzzle/Puzzle;)V", false);
+                            }
+                            if (opcode == Opcodes.INVOKESTATIC && "draw/Drawer".equals(owner)
                                     && "drawRevealedTiles".equals(method)
                                     && "(Ljava/awt/Graphics2D;Lpuzzle/Puzzle;)V".equals(desc)) {
                                 iconInsertions[0]++;
@@ -127,9 +137,9 @@ public final class ModAgent {
             }
         }, 0);
         if (replacements[0] != 1 || iconInsertions[0] != 1 || toggleReads[0] != 1
-                || columnText[0] != 1 || colorText[0] != 3 || frames[0] != 1)
+                || columnText[0] != 1 || colorText[0] != 3 || frames[0] != 1 || numberOverlay[0] != 1)
             throw new IllegalStateException("绘制入口不匹配：" + replacements[0] + "/" + iconInsertions[0]
-                    + "/" + toggleReads[0] + "/" + columnText[0] + "/" + colorText[0] + "/" + frames[0]);
+                    + "/" + toggleReads[0] + "/" + columnText[0] + "/" + colorText[0] + "/" + frames[0] + "/" + numberOverlay[0]);
         return writer.toByteArray();
     }
 
@@ -169,7 +179,7 @@ public final class ModAgent {
                     @Override public void visitCode() {
                         super.visitCode();
                         super.visitVarInsn(Opcodes.ALOAD, 0); super.visitVarInsn(Opcodes.ALOAD, 1);
-                        super.visitMethodInsn(Opcodes.INVOKESTATIC, "tametsimod/NeighborToggle", index == 0 ? "pressed" : "released",
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC, "tametsimod/ModRuntime", index == 0 ? "keyPressed" : "keyReleased",
                                 "(Lgame/Game;Ljava/awt/event/KeyEvent;)Z", false);
                         org.objectweb.asm.Label original = new org.objectweb.asm.Label();
                         super.visitJumpInsn(Opcodes.IFEQ, original); super.visitInsn(Opcodes.RETURN);
@@ -183,7 +193,7 @@ public final class ModAgent {
     }
 
     static void requirePatched() throws Exception {
-        if (!active) throw new IllegalStateException("Mod v4.1 未加载输入与绘制组件，请打开新版管理器并保存设置。");
+        if (!active) throw new IllegalStateException("Mod v4.2 未加载输入与绘制组件，请打开新版管理器并保存设置。");
         Class.forName("draw.Drawer", false, ModAgent.class.getClassLoader());
         Class.forName("io.MouseHandler", false, ModAgent.class.getClassLoader());
         Class.forName("game.Game", false, ModAgent.class.getClassLoader());

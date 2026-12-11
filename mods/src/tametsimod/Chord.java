@@ -4,6 +4,7 @@ import game.Game;
 import game.GameLogic;
 import game.State;
 import graph.Node;
+import puzzle.Puzzle;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -18,6 +19,17 @@ import java.util.List;
 public final class Chord {
     private Chord() {}
 
+    enum Action { NONE, REVEAL, FLAG }
+
+    private static boolean numberClue(Node clue) {
+        return clue != null && clue.revealed && !clue.flagged && !clue.secret
+                && !clue.hasMine && clue.numMineNeighbors > 0;
+    }
+
+    static Action numberAction(Node clue) {
+        return numberClue(clue) ? action(clue.getNeighbors(), clue.numMineNeighbors, null) : Action.NONE;
+    }
+
     public static List<Node> targets(Node clue) {
         return targets(clue, false);
     }
@@ -28,39 +40,59 @@ public final class Chord {
     }
 
     private static List<Node> targets(Node clue, boolean flagAll) {
-        if (clue == null || !clue.revealed || clue.flagged || clue.secret
-                || clue.hasMine || clue.numMineNeighbors <= 0) {
-            return Collections.emptyList();
-        }
+        if (!numberClue(clue)) return Collections.emptyList();
         return targets(clue.getNeighbors(), clue.numMineNeighbors, flagAll);
     }
 
     static List<Node> targets(Iterable<Node> neighbors, int number, boolean flagAll) {
-        int flags = 0;
         List<Node> hidden = new ArrayList<Node>();
+        return sortedTargets(hidden, action(neighbors, number, hidden), flagAll ? Action.FLAG : Action.REVEAL);
+    }
+
+    private static Action action(Iterable<Node> neighbors, int number, List<Node> targets) {
+        int flags = 0, covered = 0;
         for (Node neighbor : neighbors) {
             if (neighbor.flagged) flags++;
-            else if (!neighbor.revealed) hidden.add(neighbor);
+            else if (!neighbor.revealed) {
+                covered++;
+                if (targets != null) targets.add(neighbor);
+            }
         }
-        if ((flagAll ? flags + hidden.size() : flags) != number)
-            return Collections.emptyList();
+        return action(number - flags, covered);
+    }
+
+    private static Action action(int remaining, int covered) {
+        if (covered == 0) return Action.NONE;
+        if (remaining == 0) return Action.REVEAL;
+        return remaining == covered ? Action.FLAG : Action.NONE;
+    }
+
+    private static List<Node> sortedTargets(List<Node> hidden, Action actual, Action requested) {
+        if (actual == Action.NONE || actual != requested) return Collections.emptyList();
         // Upstream follows coordinate order. Stable node order is the graph equivalent.
         Collections.sort(hidden, (left, right) -> Integer.compare(left.id, right.id));
         return hidden;
     }
 
-    /** The same flag-count chord, applied to an original hint's member IDs. */
-    static List<Node> targetsByIds(puzzle.Puzzle puzzle, Iterable<Integer> ids, int number) {
+    static Action actionByIds(Puzzle puzzle, Iterable<Integer> ids, int number, List<Node> targets) {
         if (puzzle == null || puzzle.G == null || ids == null || number < 0)
-            return Collections.emptyList();
-        List<Node> members = new ArrayList<Node>();
+            return Action.NONE;
+        int flags = 0, covered = 0;
         for (Integer id : ids) {
-            if (id == null) return Collections.emptyList();
-            Node node = puzzle.G.get(id);
-            if (node == null) return Collections.emptyList();
-            members.add(node);
+            Node node = id == null ? null : puzzle.G.get(id);
+            if (node == null) return Action.NONE;
+            if (node.flagged) flags++;
+            else if (!node.revealed) {
+                covered++;
+                if (targets != null) targets.add(node);
+            }
         }
-        return targets(members, number, false);
+        return action(number - flags, covered);
+    }
+
+    static List<Node> targetsByIds(Puzzle puzzle, Iterable<Integer> ids, int number, Action requested) {
+        List<Node> hidden = new ArrayList<Node>();
+        return sortedTargets(hidden, actionByIds(puzzle, ids, number, hidden), requested);
     }
 
     /** Normal reveal rules, including zero expansion and losing on incorrect flags. */

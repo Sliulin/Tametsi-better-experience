@@ -1,1 +1,1 @@
-versions/tametsi-mod-v4.1-20261011-111828-351-a24ac559.jar
+versions/tametsi-mod-v4.2-20261211-154603-428-625845ac.jar

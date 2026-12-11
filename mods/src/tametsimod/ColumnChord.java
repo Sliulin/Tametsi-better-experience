@@ -21,19 +21,14 @@ final class ColumnChord {
         return best;
     }
     static List<Node> targets(ColumnHint hint, Puzzle puzzle) {
-        if (hint == null || hint.hidden || hint.numMines < 0) return Collections.emptyList();
-        return Chord.targetsByIds(puzzle, hint.ids, hint.numMines);
+        return targets(hint, puzzle, Chord.Action.REVEAL);
     }
-    static boolean ready(ColumnHint hint, Puzzle puzzle) {
-        if (hint == null || hint.hidden || hint.numMines < 0 || puzzle == null || puzzle.G == null)
-            return false;
-        int flags = 0;
-        for (Integer id : hint.ids) {
-            if (id == null) return false;
-            Node node = puzzle.G.get(id);
-            if (node == null) return false;
-            if (node.flagged) flags++;
-        }
-        return flags == hint.numMines;
+    static List<Node> targets(ColumnHint hint, Puzzle puzzle, Chord.Action action) {
+        if (hint == null || hint.hidden || hint.numMines < 0) return Collections.emptyList();
+        return Chord.targetsByIds(puzzle, hint.ids, hint.numMines, action);
+    }
+    static Chord.Action action(ColumnHint hint, Puzzle puzzle) {
+        if (hint == null || hint.hidden) return Chord.Action.NONE;
+        return HintRings.enabled(Chord.actionByIds(puzzle, hint.ids, hint.numMines, null), Feature.COLUMNS);
     }
 }

@@ -11,6 +11,7 @@ import puzzle.Hint;
 import puzzle.Puzzle;
 import puzzle.PuzzleIn;
 import java.awt.Graphics2D;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.lang.reflect.Method;
@@ -73,9 +74,132 @@ final class HintTests {
     }
     private static BufferedImage render(Puzzle puzzle) {
         draw.Drawer.clearCache();
+        return frame(puzzle);
+    }
+    private static BufferedImage frame(Puzzle puzzle) {
         BufferedImage image = new BufferedImage(Game.w, Game.h, BufferedImage.TYPE_INT_ARGB);
         draw.Drawer.draw(Game.w, Game.h, image.createGraphics(), puzzle);
         return image;
+    }
+
+    private static void flagHints(Game game) throws Exception {
+        for (boolean column : new boolean[] {true, false}) {
+            state(); Puzzle puzzle = PuzzleIn.readXMLPuzzle(column ? "2018_01_30_C.puz" : "2018_01_30_A.puz");
+            bind(game, puzzle);
+            GameLogic.setMineNeighbors(puzzle.G);
+            ColumnHint line = null;
+            Hint color = null;
+            int x = 0, y = 0;
+            if (column) {
+                for (ColumnHint candidate : puzzle.columnHints) {
+                    int cx = (int)candidate.textLocation.x, cy = (int)candidate.textLocation.y;
+                    if (Math.abs(candidate.textRotation) > .01 && candidate.numMines >= 1
+                            && cx > 70 && cy > 50 && cx < Game.w - 70 && cy < Game.h - 70
+                            && ColumnChord.hit(puzzle, cx, cy) == candidate) {
+                        line = candidate; x = cx; y = cy; break;
+                    }
+                }
+            } else {
+                for (Hint candidate : puzzle.hints) if (candidate.numMines >= 2) { color = candidate; break; }
+            }
+            check(line != null || color != null, "real hint for batch flagging, column=" + column);
+            HashSet<Integer> members = line != null ? line.ids : color.ids;
+            for (Node node : puzzle.G.V.values()) { node.flagged = false; node.revealed = false; }
+            HashSet<Integer> newFlags = new HashSet<Integer>();
+            for (int id : members) {
+                Node node = puzzle.G.get(id);
+                if (node.hasMine) newFlags.add(id); else node.revealed = true;
+            }
+            Integer existing = newFlags.size() > 1 ? newFlags.iterator().next() : null;
+            if (existing != null) { newFlags.remove(existing); puzzle.G.get(existing).flagged = true; }
+            puzzle.G.numFlags = existing == null ? 0 : 1;
+            RuntimeOptions.setForTests(EnumSet.of(Feature.COLORS, Feature.COLUMNS));
+            drawHints(puzzle, column);
+            if (column) click(game, x, y, 1);
+            check(newFlags.stream().noneMatch(id -> puzzle.G.get(id).flagged), "disabled hint flag leaves mines untouched");
+            State.HOVER_HINT = null;
+            if (line != null) line.toggled = false;
+            BufferedImage off = drawHints(puzzle, column);
+            RuntimeOptions.setForTests(EnumSet.of(Feature.HINT_FLAG));
+            BufferedImage on = drawHints(puzzle, column);
+            check(!Arrays.equals(pixels(off), pixels(on)), "flag action draws a ring with reveal switches off");
+            ImageIO.write(render(puzzle), "png", Paths.get(column ? "flag-line-ring.png" : "flag-color-ring.png").toFile());
+            if (!column) {
+                int[] hit = counter(puzzle, color); check(hit != null, "positive color is clickable when its last tiles are mines");
+                x = hit[0]; y = hit[1];
+            }
+            click(game, x, y, 1);
+            int total = newFlags.size() + (existing == null ? 0 : 1);
+            check(puzzle.G.numFlags == total && (existing == null || puzzle.G.get(existing).flagged)
+                    && newFlags.stream().allMatch(id -> puzzle.G.get(id).flagged), "hint adds exactly the remaining flags");
+            check(game.profile.progress.get(puzzle.id).get(0).containsAll(newFlags), "hint flags use original profile interface");
+            check(!State.LOST_GAME && puzzle.G.V.values().stream().noneMatch(n -> n.flagged && !members.contains(n.id)),
+                    "hint flag preserves other tiles");
+            BufferedImage completed = drawHints(puzzle, column);
+            RuntimeOptions.setForTests(EnumSet.noneOf(Feature.class));
+            check(Arrays.equals(pixels(completed), pixels(drawHints(puzzle, column))), "completed hint has no ring");
+            if (!column) check(counter(puzzle, color) == null, "completed color has no target");
+        }
+    }
+
+    private static void h(Game game, boolean down, int modifiers) {
+        KeyEvent event = new KeyEvent(game, down ? KeyEvent.KEY_PRESSED : KeyEvent.KEY_RELEASED,
+                System.currentTimeMillis(), modifiers, KeyEvent.VK_H, 'h');
+        if (down) game.keyPressed(event); else game.keyReleased(event);
+    }
+
+    private static int tint(BufferedImage image, java.awt.Color color) {
+        return (int) Arrays.stream(pixels(image)).filter(rgb -> rgb == color.getRGB()).count();
+    }
+
+    private static void timedHighlights(Game game) throws Exception {
+        for (String file : new String[] {"2018_01_29_A.puz", "2018_01_30_A.puz"}) {
+            state(); Puzzle puzzle = PuzzleIn.readXMLPuzzle(file); bind(game, puzzle);
+            GameLogic.setMineNeighbors(puzzle.G);
+            Node reveal = null, flag = null;
+            for (Node node : puzzle.G.V.values()) { node.flagged = false; node.revealed = false; }
+            for (Node node : puzzle.G.V.values()) {
+                if (node.hasMine || node.secret || node.numMineNeighbors == 0 || node.getNeighbors().size() <= node.numMineNeighbors) continue;
+                if (reveal == null) reveal = node;
+                else if (!reveal.getNeighbors().contains(node) && java.util.Collections.disjoint(reveal.getNeighbors(), node.getNeighbors())) {
+                    flag = node; break;
+                }
+            }
+            check(reveal != null && flag != null, "separate polygon clues for both highlight types");
+            reveal.revealed = flag.revealed = true;
+            for (Node node : reveal.getNeighbors()) node.flagged = node.hasMine;
+            for (Node node : flag.getNeighbors()) node.revealed = !node.hasMine;
+            RuntimeOptions.setForTests(EnumSet.of(Feature.NUMBER_HIGHLIGHTS, Feature.REVEAL, Feature.FLAG));
+            BufferedImage before = render(puzzle);
+            h(game, true, KeyEvent.CTRL_DOWN_MASK); h(game, false, 0);
+            check(Arrays.equals(pixels(before), pixels(frame(puzzle))), "Ctrl+H does not trigger the overlay");
+            h(game, true, 0);
+            BufferedImage on = frame(puzzle);
+            check(tint(on, NumberHighlights.REVEAL_COLOR) > 0 && tint(on, NumberHighlights.FLAG_COLOR) > 0,
+                    "transformed original renderer shows both outline colors");
+            check(!State.SHOW_NEIGHBORS && game.profile.progress.isEmpty(), "pressing H changes no input latch or progress");
+            Node removed = reveal.getNeighbors().stream().filter(n -> n.flagged).findFirst().get();
+            removed.flagged = false;
+            check(tint(frame(puzzle), NumberHighlights.REVEAL_COLOR) < tint(on, NumberHighlights.REVEAL_COLOR),
+                    "overlay follows changed flags inside its active window");
+            RuntimeOptions.setForTests(EnumSet.of(Feature.NUMBER_HIGHLIGHTS, Feature.REVEAL));
+            check(tint(frame(puzzle), NumberHighlights.FLAG_COLOR) == 0, "disabled number flag action is never outlined");
+            RuntimeOptions.setForTests(EnumSet.of(Feature.NUMBER_HIGHLIGHTS, Feature.REVEAL, Feature.FLAG));
+            removed.flagged = true;
+            ImageIO.write(on, "png", Paths.get("highlight-h-" + file + ".png").toFile());
+            if (file.contains("01_29")) {
+                Thread.sleep(1700);
+                h(game, true, 0); // OS repeat must not extend the duration.
+                Thread.sleep(1450);
+                check(tint(frame(puzzle), NumberHighlights.FLAG_COLOR) == 0, "overlay expires without rebuilding the board cache");
+                h(game, false, 0); h(game, true, 0);
+                check(tint(frame(puzzle), NumberHighlights.FLAG_COLOR) > 0, "another physical press starts a fresh window");
+                State.DRAWING = true;
+                check(tint(frame(puzzle), NumberHighlights.FLAG_COLOR) == 0, "H overlay is hidden in drawing mode");
+                State.DRAWING = false;
+            }
+            h(game, false, 0);
+        }
     }
     static int run(Game game) throws Exception {
         checks = 0; int w = Game.w, h = Game.h;
@@ -87,6 +211,8 @@ final class HintTests {
             for (String file : new String[] {"2018_01_29_A.puz", "2018_01_30_A.puz"})
                 colors(game, file);
             guards(game);
+            flagHints(game);
+            timedHighlights(game);
         } finally {
             Game.w = w; Game.h = h; State.MINE_COUNT_FONT_SIZE = font;
             State.OPTION_GREY_IS_A_COLOR = grey; State.HIDE_GREY_COUNT = hide;
@@ -105,7 +231,7 @@ final class HintTests {
             check(hint != null, "real column clue exists: " + file);
             for (Node node : puzzle.G.V.values()) { node.flagged = false; node.revealed = false; }
             for (int id : hint.ids) { Node node = puzzle.G.get(id); node.flagged = node.hasMine; }
-            check(ColumnChord.ready(hint, puzzle) && !ColumnChord.targets(hint, puzzle).isEmpty(), "circle ready before safe tiles are revealed");
+            check(ColumnChord.action(hint, puzzle) == Chord.Action.REVEAL, "circle ready before safe tiles are revealed");
             for (boolean countdown : new boolean[] {false, true}) {
                 State.OPTION_COLUMN_COUNTDOWN = countdown;
                 RuntimeOptions.setForTests(EnumSet.noneOf(Feature.class)); BufferedImage off = drawHints(puzzle, true);
@@ -115,23 +241,23 @@ final class HintTests {
             ImageIO.write(render(puzzle), "png", Paths.get("hint-circle-" + file + ".png").toFile());
             Node flagged = null; Node safe = null;
             for (int id : hint.ids) { Node n = puzzle.G.get(id); if (n.flagged) flagged = n; else safe = n; }
-            flagged.flagged = false; check(!ColumnChord.ready(hint, puzzle), "missing flag removes readiness");
-            flagged.flagged = true; safe.flagged = true; check(!ColumnChord.ready(hint, puzzle), "extra flag removes readiness");
+            flagged.flagged = false; check(ColumnChord.action(hint, puzzle) == Chord.Action.NONE, "missing flag removes readiness");
+            flagged.flagged = true; safe.flagged = true; check(ColumnChord.action(hint, puzzle) == Chord.Action.NONE, "extra flag removes readiness");
             Puzzle isolated = new Puzzle(); isolated.G = puzzle.G; isolated.columnHints.add(hint);
             RuntimeOptions.setForTests(EnumSet.of(Feature.COLUMNS)); BufferedImage unmatched = drawHints(isolated, true);
             RuntimeOptions.setForTests(EnumSet.noneOf(Feature.class)); BufferedImage original = drawHints(isolated, true);
             check(Arrays.equals(pixels(unmatched), pixels(original)), "actual overflagged column renders no circle");
             RuntimeOptions.setForTests(EnumSet.of(Feature.COLUMNS));
             safe.flagged = false; hint.hidden = true;
-            check(!ColumnChord.ready(hint, puzzle), "hidden column does not disclose its count"); hint.hidden = false;
+            check(ColumnChord.action(hint, puzzle) == Chord.Action.NONE, "hidden column does not disclose its count"); hint.hidden = false;
             // Count equality is the condition, not whether the flags match hidden mines.
             flagged.flagged = false; safe.flagged = true;
-            check(ColumnChord.ready(hint, puzzle), "wrong but equal flag count still indicates a chord");
-            hint.ids.add(Integer.MAX_VALUE); check(!ColumnChord.ready(hint, puzzle), "invalid hint member cannot enable circle");
+            check(ColumnChord.action(hint, puzzle) == Chord.Action.REVEAL, "wrong but equal flag count still indicates a chord");
+            hint.ids.add(Integer.MAX_VALUE); check(ColumnChord.action(hint, puzzle) == Chord.Action.NONE, "invalid hint member cannot enable circle");
         }
         state(); Puzzle zero = fixture(game);
         ColumnHint hint = new ColumnHint(new HashSet<Integer>(Arrays.asList(1)), zero.G); hint.numMines = 0;
-        check(ColumnChord.ready(hint, zero), "zero-total column is ready");
+        check(ColumnChord.action(hint, zero) == Chord.Action.REVEAL, "zero-total column is ready");
     }
     private static void colors(Game game, String file) throws Exception {
         state(); Puzzle puzzle = PuzzleIn.readXMLPuzzle(file); GameLogic.setMineNeighbors(puzzle.G); bind(game, puzzle);

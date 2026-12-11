@@ -4,13 +4,16 @@ import game.Game;
 import game.GameLogic;
 import game.State;
 import graph.Node;
+import puzzle.ColumnHint;
+import puzzle.Hint;
+import java.util.List;
 import io.Binding;
 import io.MouseHandler;
 import io.SoundHandler;
 import java.awt.event.MouseEvent;
 import util.Util;
 
-/** Overrides only the number-cell reveal action; all other input stays original. */
+/** Adds shortcuts for number cells and hints to the normal mouse reveal action. */
 public final class ChordMouseHandler extends MouseHandler {
     public ChordMouseHandler(MouseHandler original) {
         super(original.game, original.G);
@@ -21,9 +24,7 @@ public final class ChordMouseHandler extends MouseHandler {
     }
 
     boolean eligible(MouseEvent event) {
-        if (!State.onLevel() || State.LOADING || State.LOST_GAME || State.WON_GAME
-                || State.INACTIVE || State.INACTIVE_FRAMES > 0 || State.DRAWING
-                || State.CURRENTLY_DRAWING || State.SHOW_CANVAS || G == null) return false;
+        if (!ModRuntime.playing() || G == null) return false;
         // Respect the original action priority and the existing reveal binding.
         if (matches(State.showCanvasBinding1, event) || matches(State.showCanvasBinding2, event)
                 || matches(State.showNeighborsBinding1, event) || matches(State.showNeighborsBinding2, event)
@@ -39,37 +40,39 @@ public final class ChordMouseHandler extends MouseHandler {
 
     @Override public void mousePressed(MouseEvent event) {
         if (eligible(event)) {
-            puzzle.Hint color = ColorChord.hit(game.puzzle, event.getX(), event.getY());
+            Hint color = ColorChord.hit(game.puzzle, event.getX(), event.getY());
             if (color != null) {
-                finishReveal(Chord.reveal(ColorChord.targets(color, game.puzzle), game));
+                Chord.Action action = ColorChord.action(color, game.puzzle);
+                apply(action, ColorChord.targets(color, game.puzzle, action));
                 return; // Counter UI takes priority over a tile underneath it.
             }
             Node clue = G.pointInNode(event.getX(), event.getY());
-            if (clue == null && RuntimeOptions.enabled(Feature.COLUMNS)) {
-                java.util.List<Node> targets = ColumnChord.targets(
-                        ColumnChord.hit(game.puzzle, event.getX(), event.getY()), game.puzzle);
-                if (!targets.isEmpty() && finishReveal(Chord.reveal(targets, game))) return;
+            if (clue == null && (RuntimeOptions.enabled(Feature.COLUMNS) || RuntimeOptions.enabled(Feature.HINT_FLAG))) {
+                ColumnHint hint = ColumnChord.hit(game.puzzle, event.getX(), event.getY());
+                Chord.Action action = ColumnChord.action(hint, game.puzzle);
+                if (action != Chord.Action.NONE && apply(action, ColumnChord.targets(hint, game.puzzle, action))) return;
             }
-            if (RuntimeOptions.enabled(Feature.REVEAL) && clue != null && !Chord.targets(clue).isEmpty()) {
-                Chord.Result result = Chord.reveal(clue, game);
-                if (finishReveal(result)) return;
-            }
-            java.util.List<Node> flagTargets = Chord.flagTargets(clue);
-            if (RuntimeOptions.enabled(Feature.FLAG) && !flagTargets.isEmpty()) {
-                for (Node target : flagTargets) {
-                    target.flagged = true;
-                    G.numFlags++;
-                    game.handleFlag(target.id);
-                }
-                if (GameLogic.checkWon(G)) {
-                    game.handleWin();
-                    SoundHandler.playWin();
-                } else SoundHandler.playClick();
-                game.repaint();
-                return;
-            }
+            if (RuntimeOptions.enabled(Feature.REVEAL) && apply(Chord.Action.REVEAL, Chord.targets(clue))) return;
+            if (RuntimeOptions.enabled(Feature.FLAG) && apply(Chord.Action.FLAG, Chord.flagTargets(clue))) return;
         }
         super.mousePressed(event);
+    }
+
+    private boolean apply(Chord.Action action, List<Node> targets) {
+        if (targets.isEmpty()) return false;
+        if (action == Chord.Action.REVEAL) return finishReveal(Chord.reveal(targets, game));
+        if (action != Chord.Action.FLAG) return false;
+        for (Node target : targets) {
+            target.flagged = true;
+            G.numFlags++;
+            game.handleFlag(target.id);
+        }
+        if (GameLogic.checkWon(G)) {
+            game.handleWin();
+            SoundHandler.playWin();
+        } else SoundHandler.playClick();
+        game.repaint();
+        return true;
     }
 
     private boolean finishReveal(Chord.Result result) {

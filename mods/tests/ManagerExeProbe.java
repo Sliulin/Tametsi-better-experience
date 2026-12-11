@@ -66,8 +66,13 @@ public final class ManagerExeProbe {
             frame.dispose();
             result.setProperty("success", "true");
         } catch (Throwable ex) { result.setProperty("error", ex.toString()); }
-        try (java.io.OutputStream out = Files.newOutputStream(root.resolve("mods/manager-exe-probe.properties"))) {
-            result.store(out, "Actual production manager EXE test");
+        try {
+            Path marker = root.resolve("mods/manager-exe-probe.properties");
+            Path temp = Files.createTempFile(marker.getParent(), "manager-exe-probe-", ".tmp");
+            try (java.io.OutputStream out = Files.newOutputStream(temp)) {
+                result.store(out, "Actual production manager EXE test");
+            }
+            Files.move(temp, marker, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
         } catch (Exception ex) { ex.printStackTrace(); System.exit(2); }
         System.exit("true".equals(result.getProperty("success")) ? 0 : 1);
     }

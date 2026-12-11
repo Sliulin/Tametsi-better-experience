@@ -9,20 +9,14 @@ public final class NeighborToggle {
     private static boolean latched, down;
     private NeighborToggle() {}
 
-    private static boolean eligible() {
-        return State.onLevel() && !State.LOADING && !State.INACTIVE && State.INACTIVE_FRAMES == 0
-                && !State.WON_GAME && !State.LOST_GAME && !State.DRAWING
-                && !State.CURRENTLY_DRAWING && !State.SHOW_CANVAS;
-    }
-
     public static boolean visible() {
-        return State.SHOW_NEIGHBORS || (RuntimeOptions.enabled(Feature.NEIGHBOR_TOGGLE) && latched && eligible());
+        return State.SHOW_NEIGHBORS || (RuntimeOptions.enabled(Feature.NEIGHBOR_TOGGLE) && latched && ModRuntime.playing());
     }
 
     public static boolean pressed(Game game, KeyEvent event) {
         if (!RuntimeOptions.enabled(Feature.NEIGHBOR_TOGGLE) || event.getKeyCode() != KeyEvent.VK_P) return false;
         if (down) return true; // Ignore the operating system's held-key repeats.
-        if (event.isAltDown() || event.isControlDown() || event.isMetaDown() || !eligible()) return false;
+        if (event.isAltDown() || event.isControlDown() || event.isMetaDown() || !ModRuntime.playing()) return false;
         down = true; latched = !latched;
         // Refresh the original hover calculation even if the mouse has not moved.
         if (Game.mh != null && Game.mh.game == game && State.MOUSE_X != null && State.MOUSE_Y != null)
